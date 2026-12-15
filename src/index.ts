@@ -160,8 +160,13 @@ export function apiClient(config: ApiClientConfig) {
 				}),
 		);
 		api.cleanup(async () => {
-			if (owned) await owned.close();
-			clearResolver(read);
+			// The run is over whether or not its server closes cleanly: a
+			// failed close is reported, never left behind as a live client.
+			try {
+				if (owned) await owned.close();
+			} finally {
+				clearResolver(read);
+			}
 		});
 	};
 	// A wider parameter than `PluginApi` stays assignable to `Plugin`, so the

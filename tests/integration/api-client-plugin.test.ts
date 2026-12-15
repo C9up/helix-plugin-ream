@@ -259,4 +259,26 @@ describe("helix plugin > testClient()", () => {
 		);
 		await stop();
 	});
+
+	it("forgets the client even when closing it fails, and reports the failure", async () => {
+		const failure = new Error("close failed");
+		const boot = vi.fn(async () => ({
+			port: 1,
+			close: async () => {
+				throw failure;
+			},
+		}));
+		const { api, teardowns } = makeApi();
+		await apiClient({ boot })(api);
+		await testClient().boot();
+
+		const [teardown] = teardowns;
+		if (teardown === undefined) throw new Error("no teardown registered");
+		await expect(teardown(runner())).rejects.toBe(failure);
+		// The run has ended: a later read reports the wiring gap rather than
+		// handing back the client of a run that is over.
+		expect(() => testClient()).toThrowError(
+			expect.objectContaining({ code: "E_HELIX_PLUGIN_REAM_NO_TEST_CLIENT" }),
+		);
+	});
 });
