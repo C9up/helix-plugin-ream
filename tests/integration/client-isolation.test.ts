@@ -54,7 +54,7 @@ const bootSource = (log: string) =>
 		`		appendFileSync(${JSON.stringify(log)}, "boot\\n");`,
 		"		const server = http.createServer((req, res) => {",
 		'			res.writeHead(200, { "content-type": "application/json" });',
-		"			res.end(JSON.stringify({ authorization: req.headers.authorization ?? null }));",
+		"			res.end(JSON.stringify({ authorization: req.headers.authorization ?? null, cookie: req.headers.cookie }));",
 		"		});",
 		"		server.listen(port, () => {",
 		"			const a = server.address();",
@@ -88,7 +88,10 @@ const testSource = [
 	"",
 ].join("\n");
 
-async function project(bootstrap: string): Promise<string> {
+async function project(
+	bootstrap: string,
+	source = testSource,
+): Promise<string> {
 	const root = await mkdtemp(path.join(os.tmpdir(), "helix-plugin-ream-"));
 	roots.push(root);
 	await mkdir(path.join(root, "tests"), { recursive: true });
@@ -98,7 +101,7 @@ async function project(bootstrap: string): Promise<string> {
 		bootSource(path.join(root, "boots.log")),
 	);
 	await writeFile(path.join(root, "tests/bootstrap.ts"), bootstrap);
-	await writeFile(path.join(root, "tests/leak.test.ts"), testSource);
+	await writeFile(path.join(root, "tests/leak.test.ts"), source);
 	return root;
 }
 
@@ -118,6 +121,61 @@ async function boots(root: string): Promise<number> {
 	const log = await readFile(path.join(root, "boots.log"), "utf8");
 	return log.trim().split("\n").length;
 }
+
+/** `loginAs()` with a guard that logs in through the session. */
+const sessionTestSource = [
+	`import { expect, test } from "${helixUrl}";`,
+	"const guard = { authenticateAsClient: (user) => ({ session: { auth_web: user.id } }) };",
+	'test("loginAs() sends the cookie of the seeded session", async ({ client }) => {',
+	'	const res = await client.get("/").loginAs(guard, { id: 7 });',
+	"	expect(res.body()).toEqual({",
+	"		authorization: null,",
+	"		cookie: 'sid={\"auth_web\":7}',",
+	"	});",
+	"});",
+	"",
+].join("\n");
+
+const seederSource =
+	"const sessionSeeder = (values) => ({ sid: JSON.stringify(values) });";
+
+describe("apiClient — sessionSeeder", () => {
+	it("reaches the test's client ({ boot })", async () => {
+		const root = await project(
+			[
+				`import { apiClient } from "${pluginUrl}";`,
+				'import { boot } from "./boot.ts";',
+				seederSource,
+				"export const plugins = [apiClient({ boot, sessionSeeder })];",
+				"",
+			].join("\n"),
+			sessionTestSource,
+		);
+		const run = runHelix(root);
+		expect(run.stdout).toContain("1 passed");
+		expect(run.status).toBe(0);
+	});
+
+	it("reaches the test's client ({ testUtils })", async () => {
+		const root = await project(
+			[
+				`import { apiClient } from "${pluginUrl}";`,
+				`import { createTestUtils } from "${utilsUrl}";`,
+				'import { boot } from "./boot.ts";',
+				seederSource,
+				"const testUtils = createTestUtils(boot);",
+				"export const plugins = [apiClient({ testUtils, sessionSeeder })];",
+				"export const configureSuite = (suite) =>",
+				"	suite.setup(() => testUtils.httpServer().start());",
+				"",
+			].join("\n"),
+			sessionTestSource,
+		);
+		const run = runHelix(root);
+		expect(run.stdout).toContain("1 passed");
+		expect(run.status).toBe(0);
+	});
+});
 
 describe("apiClient — one client per test", () => {
 	it("keeps a header one test set out of the next ({ boot })", async () => {

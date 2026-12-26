@@ -76,7 +76,17 @@ export interface ApiClientConfig {
 	auth?: AuthStrategy;
 	/** Named-route manifest (`router.namedManifest()`) for `client.visit()`. */
 	routes?: RouteManifest;
+	/**
+	 * Writes the session `loginAs(sessionGuard, user)` asks for, and returns the
+	 * cookie that addresses it. Only the app knows its store and cookie name.
+	 */
+	sessionSeeder?: SessionSeeder;
 }
+
+type ClientOptions = NonNullable<ConstructorParameters<typeof TestClient>[1]>;
+
+/** Persists session values for a request, and returns the cookie naming them. */
+export type SessionSeeder = NonNullable<ClientOptions["sessionSeeder"]>;
 
 /**
  * One test's client over the file's server.
@@ -88,10 +98,7 @@ export interface ApiClientConfig {
 class TestClientView extends TestClient {
 	readonly #shared: TestClient;
 
-	constructor(
-		shared: TestClient,
-		options: { auth?: AuthStrategy; routes?: RouteManifest },
-	) {
+	constructor(shared: TestClient, options: ClientOptions) {
 		// Booting the view boots the shared server (once) and points at it;
 		// closing the view releases nothing, since the server is not its own.
 		super(async () => {
@@ -130,11 +137,13 @@ export function apiClient(config: ApiClientConfig) {
 
 		// Resolved per access, not once: with `testUtils` the server does not
 		// exist yet when the plugin runs — the suite's setup hook starts it.
+		const options: ClientOptions = {
+			auth: config.auth,
+			routes: config.routes,
+			sessionSeeder: config.sessionSeeder,
+		};
 		const owned = config.boot
-			? new TestClient(config.boot, {
-					auth: config.auth,
-					routes: config.routes,
-				})
+			? new TestClient(config.boot, options)
 			: undefined;
 
 		const read = (): TestClient => {
@@ -151,14 +160,7 @@ export function apiClient(config: ApiClientConfig) {
 		// it from, which is the reason the accessor exists.
 		setResolver(read);
 		// helix caches a getter's value per test context: one view per test.
-		api.context.getter(
-			"client",
-			() =>
-				new TestClientView(read(), {
-					auth: config.auth,
-					routes: config.routes,
-				}),
-		);
+		api.context.getter("client", () => new TestClientView(read(), options));
 		api.cleanup(async () => {
 			// The run is over whether or not its server closes cleanly: a
 			// failed close is reported, never left behind as a live client.

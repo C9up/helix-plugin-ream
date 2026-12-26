@@ -44,6 +44,12 @@ test('health', async ({ client }) => {
 
 With `testUtils`, the suite hook owns the server: the plugin reads the client of the server that hook started, and a suite that declares no hook starts none. For a project whose suites are not split yet, `apiClient({ boot: (port) => bootApp(port) })` lets the client own its server instead: it starts on the client's first request and closes through `api.cleanup` when the run ends.
 
+`loginAs(user)` with a session guard needs a `sessionSeeder`: it writes the session values to the app's store and returns the cookie that names them, as `{ [cookieName]: value }`. The [testing guide](https://reamjs.com/en/guides/testing/auth/) has a complete one.
+
+```ts
+apiClient({ testUtils, sessionSeeder: async (values) => ({ ream_session: await seed(values) }) })
+```
+
 ## Run the suites declared in the rc file
 
 ```ts
